@@ -1,8 +1,8 @@
 import heapq, inspect
 
-from ._channel import create_channel
-from ._scope import EndOfStream
-from ._task import create_task_group
+from .channel import create_channel
+from .scope import EndOfStream
+from .task import create_task_group
 
 
 class Mailbox:

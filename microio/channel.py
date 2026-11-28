@@ -2,8 +2,8 @@ import asyncio, logging, threading
 from collections import deque
 from dataclasses import dataclass
 
-from ._scope import BrokenResourceError, ClosedResourceError, EndOfStream
-from ._task import checkpoint_if_cancelled
+from .scope import BrokenResourceError, ClosedResourceError, EndOfStream
+from .task import checkpoint_if_cancelled
 
 log = logging.getLogger("microio")
 _closed = object()

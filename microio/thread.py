@@ -1,8 +1,8 @@
 import asyncio, concurrent.futures, logging, threading, time
 from collections.abc import Awaitable, Callable
 
-from ._scope import CloseScope
-from ._task import create_task_group, sleep
+from .scope import CloseScope
+from .task import create_task_group, sleep
 
 log = logging.getLogger("microio")
 

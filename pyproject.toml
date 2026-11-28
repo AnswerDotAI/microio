@@ -28,6 +28,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://github.com/AnswerDotAI/microio"
+Documentation = "https://AnswerDotAI.github.io/microio/"
 
 [tool.setuptools.dynamic]
 version = { attr = "microio.__version__" }
