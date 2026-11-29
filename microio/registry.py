@@ -38,9 +38,15 @@ class RequestRegistry:
 
     @property
     def pending(self) -> dict:
+        "Snapshot dict mapping currently pending keys to their waiter queues."
         with self._lock: return dict(self._pending)
 
-    def request(self, key: Hashable, send, timeout: float | None = None):
+    def request(
+        self,
+        key: Hashable,                # Unique correlation key for the request
+        send,                         # Callable invoked as `send(reply)` after registration
+        timeout: float | None = None, # Maximum seconds to wait for a response (`None` waits indefinitely)
+    ): # Resolved response value
         "Register `key`, call `send(reply)`, and block for the response; unregisters `key` if `send` raises."
         reply = self.reply(key)
         try: send(reply)
@@ -80,7 +86,12 @@ class RequestRegistry:
         "Register `key` and return a bound `ReplyHandle`."
         return ReplyHandle(self, key, self.register(key))
 
-    def wait(self, key: Hashable, waiter: queue.Queue, timeout: float | None = None):
+    def wait(
+        self,
+        key: Hashable,                # Registered request key
+        waiter: queue.Queue,          # Queue returned by `register`
+        timeout: float | None = None, # Maximum seconds to wait (`None` waits indefinitely)
+    ): # Resolved response value
         "Wait for `waiter`, unregistering `key` on timeout or delivery and raising if the result is a `BaseException`."
         try: result = waiter.get(timeout=timeout)
         except queue.Empty as exc:
@@ -105,8 +116,18 @@ class ReplyHandle:
         self.key = key
         self.waiter = waiter
 
-    def resolve(self, value) -> bool: return self.registry.resolve(self.key, value)
-    def fail(self, exc: BaseException) -> bool: return self.registry.fail(self.key, exc)
+    def resolve(self, value) -> bool:
+        "Resolve this entry with `value`, returning `True` if it was still pending."
+        return self.registry.resolve(self.key, value)
 
-    def wait(self, timeout: float | None = None): return self.registry.wait(self.key, self.waiter, timeout=timeout)
-    def pop(self): return self.registry.pop(self.key, waiter=self.waiter)
+    def fail(self, exc: BaseException) -> bool:
+        "Fail this entry with `exc`, returning `True` if it was still pending."
+        return self.registry.fail(self.key, exc)
+
+    def wait(self, timeout: float | None = None):
+        "Wait up to `timeout` seconds for this entry's response (`None` waits indefinitely)."
+        return self.registry.wait(self.key, self.waiter, timeout=timeout)
+
+    def pop(self):
+        "Remove this entry from the registry if it still points to this waiter."
+        return self.registry.pop(self.key, waiter=self.waiter)

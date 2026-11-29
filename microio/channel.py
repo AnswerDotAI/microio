@@ -93,7 +93,7 @@ class ObjectSendChannel:
         return self._close(_closed)
 
     def fail(self, exc: BaseException) -> bool:
-        "Close the channel with a failure exception and wake the receiver."
+        "Close the channel with a failure exception and wake the receiver. Return `True` if this call closed it."
         return self._close(exc)
 
     def _close(self, item):
@@ -168,7 +168,7 @@ class ObjectReceiveChannel:
         return ObjectSendChannel(self._state).close()
 
     def fail(self, exc: BaseException) -> bool:
-        "Fail the channel from the receiver side."
+        "Fail the channel from the receiver side. Return `True` if this call closed it."
         return ObjectSendChannel(self._state).fail(exc)
 
     def __aiter__(self): return self

@@ -82,9 +82,11 @@ class CancelScope:
 
     @property
     def cancelled(self) -> bool:
+        "Return `True` once `cancel` has been called or the deadline expired."
         with self._lock: return self.cancel_called
     @property
     def active(self) -> bool:
+        "Return `True` while at least one task is currently inside this scope."
         with self._lock: return bool(self._entries)
 
     def _add_cancel_callback(self, cb):
@@ -175,10 +177,14 @@ class CancelScope:
         return False
 
 
-def move_on_after(delay: float) -> CancelScope: return CancelScope(delay=delay)
+def move_on_after(delay: float) -> CancelScope:
+    "Return a `CancelScope` that cancels silently after `delay` seconds (`scope.timed_out == True`)."
+    return CancelScope(delay=delay)
 
 
-def fail_after(delay: float) -> CancelScope: return CancelScope(delay=delay, raise_timeout=True)
+def fail_after(delay: float) -> CancelScope:
+    "Return a `CancelScope` that raises `TimeoutError` after `delay` seconds."
+    return CancelScope(delay=delay, raise_timeout=True)
 
 
 class ScopeGroup:
@@ -201,20 +207,33 @@ class ScopeGroup:
             with s: yield s
         finally: self._scopes = tuple(x for x in self._scopes if x is not s)
 
-    def cancel(self, reason: str | None = None, *, wake: bool = False, latch: bool = False) -> bool:
+    def cancel(
+        self,
+        reason: str | None = None, # Optional cancellation reason
+        *,
+        wake: bool = False,        # Schedule cancellation via `call_soon_threadsafe` even on the same loop
+        latch: bool = False,       # Also cancel scopes entered later until `clear` is called
+    ) -> bool: # `True` if any registered scope was active or cancelled
         "Cancel all registered scopes; with `latch=True`, also cancel scopes entered later until `clear`."
         if latch: self.cancelling = True
         ok = False
         for s in self._scopes: ok = (s.cancelled or s.cancel(reason, wake=wake)) or ok
         return ok
 
-    def clear(self) -> None: self.cancelling = False
+    def clear(self) -> None:
+        "Reset the `latch` flag so newly entered scopes are not cancelled on entry."
+        self.cancelling = False
 
     @property
-    def active(self) -> bool: return bool(self._scopes)
+    def active(self) -> bool:
+        "Return `True` while at least one scope is currently registered."
+        return bool(self._scopes)
 
 
-"""## Checkpoints"""
+"""## Checkpoints
+
+Plain `asyncio` awaits only observe edge-triggered cancellations. Use `sleep`, `checkpoint`, or `checkpoint_if_cancelled` so loops honor cancelled `CancelScope` regions immediately.
+"""
 
 
 async def sleep(delay: float, result=None):
@@ -244,7 +263,10 @@ def current_cancel_scope() -> CancelScope | None:
     return None
 
 
-"""## Task groups"""
+"""## Task groups
+
+`TaskGroup` wraps `asyncio.TaskGroup` with a thread-cancellable `CancelScope`, `start_soon`, and readiness handshakes through `await tg.start(...)` and `task_status.started(value)`.
+"""
 
 
 class TaskGroup:

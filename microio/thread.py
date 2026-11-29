@@ -81,7 +81,7 @@ class ServiceThread(threading.Thread):
         return self.scope.close(reason=reason)
 
     def join_or_log(self, timeout: float | None = None) -> bool:
-        "Join the thread and log an error if it is still alive after `timeout`."
+        "Join the thread and log an error if still alive after `timeout` seconds; returns `True` if exited or never started."
         if self.ident is None and not self.is_alive(): return True
         self.join(timeout=timeout)
         if not self.is_alive(): return True
@@ -110,7 +110,13 @@ class LoopServiceThread(ServiceThread):
     Calling `stop` closes `self.scope` and cancels the loop's task group from any thread.
     """
 
-    def __init__(self, *, name: str | None = None, daemon: bool = True, reraise: bool = False):
+    def __init__(
+        self,
+        *,
+        name: str | None = None, # Thread name
+        daemon: bool = True,     # Whether the thread is a daemon thread
+        reraise: bool = False,   # Re-raise unhandled exceptions after recording failure
+    ):
         super().__init__(name=name, daemon=daemon, reraise=reraise)
         self.loop = None
         self.task_group = None
@@ -152,7 +158,13 @@ class LoopServiceThread(ServiceThread):
         if loop is None: raise RuntimeError("loop is not running")
         loop.call_soon_threadsafe(fn, *args)
 
-    def call_sync(self, fn: Callable, *args, timeout: float | None = None, **kwargs):
+    def call_sync(
+        self,
+        fn: Callable,                 # Synchronous function to execute on the loop thread
+        *args,                        # Positional arguments forwarded to `fn`
+        timeout: float | None = None, # Maximum seconds to wait when called from another thread
+        **kwargs,                     # Keyword arguments forwarded to `fn`
+    ): # Return value of `fn(*args, **kwargs)`
         "Run `fn(*args, **kwargs)` on the loop thread and return its result (runs inline if already on the loop thread)."
         loop = self.loop
         if loop is None: raise RuntimeError("loop is not running")
@@ -187,7 +199,9 @@ class LoopServiceThread(ServiceThread):
 class ServiceGroup:
     "Manage startup, readiness waiting, stopping, and joining for multiple `ServiceThread` instances together."
 
-    def __init__(self, *services): self.services = [svc for svc in services if svc is not None]
+    def __init__(self, *services):
+        "Manage `services`, ignoring any `None` entries."
+        self.services = [svc for svc in services if svc is not None]
 
     def add(self, *services) -> ServiceGroup:
         "Append services to the group (ignoring `None`) and return `self`."
@@ -199,7 +213,10 @@ class ServiceGroup:
         for svc in self.services: svc.start()
         return self
 
-    def wait_started(self, timeout: float | None = None) -> ServiceGroup:
+    def wait_started(
+        self,
+        timeout: float | None = None, # Shared overall timeout in seconds across all services
+    ) -> ServiceGroup: # `self` for chaining
         "Wait for every service in the group to become ready within a shared `timeout`."
         deadline = None if timeout is None else time.monotonic() + timeout
         for svc in self.services:
@@ -212,13 +229,19 @@ class ServiceGroup:
         for svc in self.services: svc.stop()
         return self
 
-    def join_or_log(self, timeout: float | None = None) -> bool:
+    def join_or_log(
+        self,
+        timeout: float | None = None, # Per-service join timeout in seconds
+    ) -> bool: # `True` if every service exited within `timeout`
         "Join all services, logging an error for any that fail to exit."
         ok = True
         for svc in self.services: ok = svc.join_or_log(timeout=timeout) and ok
         return ok
 
-    def stop_join(self, timeout: float | None = None) -> bool:
+    def stop_join(
+        self,
+        timeout: float | None = None, # Per-service join timeout in seconds
+    ) -> bool: # `True` if every service exited within `timeout`
         "Stop all services and join them with `join_or_log`."
         self.stop()
         return self.join_or_log(timeout=timeout)

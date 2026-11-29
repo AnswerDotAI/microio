@@ -37,7 +37,9 @@ class Mailbox:
 
     def __init__(self, *, late_send: Literal["raise", "drop"] = "drop"): self.send, self.receive = create_channel(late_send=late_send)
 
-    def bind(self, loop=None) -> None: self.receive.bind(loop)
+    def bind(self, loop=None) -> None:
+        "Bind the underlying receive channel to `loop` (default current running loop) and flush pending items."
+        self.receive.bind(loop)
 
     def submit(self, item) -> int | None:
         "Queue `item` from any thread (also aliased as `put`)."
@@ -53,7 +55,9 @@ class Mailbox:
         "Close the mailbox once and wake a waiting consumer."
         return self.send.close()
 
-    def fail(self, exc: BaseException) -> bool: return self.send.fail(exc)
+    def fail(self, exc: BaseException) -> bool:
+        "Fail the mailbox with `exc` and wake a waiting consumer; returns `True` if this call closed it."
+        return self.send.fail(exc)
 
     def drain_nowait(self, max_items: int | None = None) -> list:
         "Drain currently queued items without awaiting."
@@ -140,19 +144,28 @@ class ActorCore:
         self.concurrent = concurrent
         self.mailbox = mailbox or Mailbox()
 
-    def bind(self, loop=None) -> None: self.mailbox.bind(loop)
+    def bind(self, loop=None) -> None:
+        "Bind the actor's mailbox to `loop` (default current running loop)."
+        self.mailbox.bind(loop)
 
-    def submit(self, item) -> int | None: return self.mailbox.submit(item)
-    def close(self) -> bool: return self.mailbox.close()
+    def submit(self, item) -> int | None:
+        "Submit `item` to the actor's mailbox from any thread."
+        return self.mailbox.submit(item)
 
-    def fail(self, exc: BaseException) -> bool: return self.mailbox.fail(exc)
+    def close(self) -> bool:
+        "Close the mailbox so `run` exits after draining queued items."
+        return self.mailbox.close()
+
+    def fail(self, exc: BaseException) -> bool:
+        "Fail the mailbox with `exc`, delivering it to `run`."
+        return self.mailbox.fail(exc)
 
     def drain_nowait(self, max_items: int | None = None) -> list:
         "Drain queued items from the mailbox without awaiting."
         return self.mailbox.drain_nowait(max_items=max_items)
 
     async def run(self, *, bind: bool = True) -> None:
-        "Consume items from `mailbox` until it closes, invoking `handler` for each."
+        "Consume items from `mailbox` until it closes, binding to the running loop first when `bind=True`."
         if bind: self.bind()
         if not self.concurrent:
             async for item in self.mailbox: await self.handle(item)
