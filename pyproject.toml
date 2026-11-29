@@ -30,6 +30,8 @@ dev = [
 Homepage = "https://github.com/AnswerDotAI/microio"
 Documentation = "https://AnswerDotAI.github.io/microio/"
 
+[project.entry-points.nbdev]
+microio = "microio._modidx:d"
 [tool.setuptools.dynamic]
 version = { attr = "microio.__version__" }
 
