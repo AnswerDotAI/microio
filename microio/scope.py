@@ -32,21 +32,12 @@ class CloseScope:
         self.exc = None
 
     @property
-    def closed(self) -> bool:
-        "Return `True` once `close` or `fail` has been called."
-        return self._event.is_set()
-
+    def closed(self) -> bool: return self._event.is_set()
     @property
-    def failed(self) -> bool:
-        "Return `True` when the scope was closed with an exception."
-        return self.exc is not None
+    def failed(self) -> bool: return self.exc is not None
 
-    def close(
-        self,
-        reason: str | None = None,          # Optional human-readable close reason
-        exc: BaseException | None = None,   # Optional failure exception causing the close
-    ) -> bool: # `True` for the first caller that transitions the scope to closed
-        "Close the scope once and wake all threads blocked in `wait`."
+    def close(self, reason: str | None = None, exc: BaseException | None = None) -> bool:
+        "Close the scope once and wake all threads blocked in `wait`; returns `True` on the first close."
         with self._lock:
             if self._event.is_set(): return False
             self.reason = reason
@@ -54,19 +45,12 @@ class CloseScope:
             self._event.set()
             return True
 
-    def fail(
-        self,
-        exc: BaseException,        # Failure exception to record
-        reason: str | None = None, # Optional reason (defaults to `str(exc)`)
-    ) -> bool: # `True` for the first caller that transitions the scope to closed
-        "Close the scope with a failure exception."
+    def fail(self, exc: BaseException, reason: str | None = None) -> bool:
+        "Close the scope with a failure exception (`reason` defaults to `str(exc)`)."
         return self.close(reason=reason or str(exc), exc=exc)
 
-    def wait(
-        self,
-        timeout: float | None = None, # Maximum seconds to wait (`None` waits indefinitely)
-    ) -> bool: # `True` if closed before timeout, else `False`
-        "Block until the scope is closed or `timeout` expires."
+    def wait(self, timeout: float | None = None) -> bool:
+        "Block until the scope is closed or `timeout` seconds elapse."
         return self._event.wait(timeout=timeout)
 
     def raise_if_closed(self) -> None:

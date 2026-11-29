@@ -38,15 +38,9 @@ class RequestRegistry:
 
     @property
     def pending(self) -> dict:
-        "Snapshot dict mapping currently pending keys to their waiter queues."
         with self._lock: return dict(self._pending)
 
-    def request(
-        self,
-        key: Hashable,                # Unique correlation key for the request
-        send,                         # Callable invoked as `send(reply)` after registration
-        timeout: float | None = None, # Maximum seconds to wait for a response (`None` waits indefinitely)
-    ): # Resolved response value
+    def request(self, key: Hashable, send, timeout: float | None = None):
         "Register `key`, call `send(reply)`, and block for the response; unregisters `key` if `send` raises."
         reply = self.reply(key)
         try: send(reply)
@@ -55,29 +49,18 @@ class RequestRegistry:
             raise
         return reply.wait(timeout=timeout)
 
-    def resolve(
-        self,
-        key: Hashable, # Pending request key to complete
-        value,         # Response value (or `BaseException` to raise in the waiter)
-    ) -> bool: # `True` if a pending waiter was woken, else `False`
+    def resolve(self, key: Hashable, value) -> bool:
         "Complete one pending request with `value`, returning `False` if `key` is no longer pending."
         waiter = self.pop(key)
         if waiter is None: return False
         waiter.put(value)
         return True
 
-    def fail(
-        self,
-        key: Hashable,      # Pending request key to fail
-        exc: BaseException, # Exception raised in the blocked waiter
-    ) -> bool: # `True` if a pending waiter was woken, else `False`
+    def fail(self, key: Hashable, exc: BaseException) -> bool:
         "Fail one pending request by delivering `exc` to its waiter."
         return self.resolve(key, exc)
 
-    def fail_all(
-        self,
-        exc: BaseException, # Exception delivered to every blocked waiter
-    ) -> int: # Number of pending waiters woken
+    def fail_all(self, exc: BaseException) -> int:
         "Fail and clear every pending request, returning how many waiters were woken."
         with self._lock:
             waiters = list(self._pending.values())
@@ -85,10 +68,7 @@ class RequestRegistry:
         for waiter in waiters: waiter.put(exc)
         return len(waiters)
 
-    def register(
-        self,
-        key: Hashable, # Unique correlation key to register
-    ) -> queue.Queue: # Single-slot waiter queue bound to `key`
+    def register(self, key: Hashable) -> queue.Queue:
         "Register `key` and return its single-slot waiter queue."
         waiter = queue.Queue(maxsize=1)
         with self._lock:
@@ -96,19 +76,11 @@ class RequestRegistry:
             self._pending[key] = waiter
         return waiter
 
-    def reply(
-        self,
-        key: Hashable, # Unique correlation key to register
-    ) -> ReplyHandle: # Bound handle for resolving, failing, popping, or waiting on `key`
+    def reply(self, key: Hashable) -> ReplyHandle:
         "Register `key` and return a bound `ReplyHandle`."
         return ReplyHandle(self, key, self.register(key))
 
-    def wait(
-        self,
-        key: Hashable,                # Registered request key
-        waiter: queue.Queue,          # Queue returned by `register`
-        timeout: float | None = None, # Maximum seconds to wait (`None` waits indefinitely)
-    ): # Resolved response value
+    def wait(self, key: Hashable, waiter: queue.Queue, timeout: float | None = None):
         "Wait for `waiter`, unregistering `key` on timeout or delivery and raising if the result is a `BaseException`."
         try: result = waiter.get(timeout=timeout)
         except queue.Empty as exc:
@@ -118,11 +90,7 @@ class RequestRegistry:
         if isinstance(result, BaseException): raise result
         return result
 
-    def pop(
-        self,
-        key: Hashable, # Request key to remove
-        waiter=None,   # If given, remove only when `key` still maps to this exact queue
-    ): # Removed `queue.Queue`, or `None` if absent or mismatched
+    def pop(self, key: Hashable, waiter=None):
         "Remove `key` from the pending table, optionally guarded by `waiter` identity."
         with self._lock:
             if waiter is not None and self._pending.get(key) is not waiter: return None
@@ -132,37 +100,13 @@ class RequestRegistry:
 class ReplyHandle:
     "Bound handle to resolve, fail, unregister, or wait on one `RequestRegistry` entry."
 
-    def __init__(
-        self,
-        registry: RequestRegistry, # Owning `RequestRegistry`
-        key: Hashable,             # Registered request key
-        waiter: queue.Queue,       # Waiter queue created for `key`
-    ):
+    def __init__(self, registry: RequestRegistry, key: Hashable, waiter: queue.Queue):
         self.registry = registry
         self.key = key
         self.waiter = waiter
 
-    def resolve(
-        self,
-        value, # Response value to deliver
-    ) -> bool: # `True` if the entry was still pending
-        "Resolve this entry with `value`."
-        return self.registry.resolve(self.key, value)
+    def resolve(self, value) -> bool: return self.registry.resolve(self.key, value)
+    def fail(self, exc: BaseException) -> bool: return self.registry.fail(self.key, exc)
 
-    def fail(
-        self,
-        exc: BaseException, # Exception raised in the waiting caller
-    ) -> bool: # `True` if the entry was still pending
-        "Fail this entry with `exc`."
-        return self.registry.fail(self.key, exc)
-
-    def wait(
-        self,
-        timeout: float | None = None, # Maximum seconds to wait (`None` waits indefinitely)
-    ): # Resolved response value
-        "Wait for this entry's response."
-        return self.registry.wait(self.key, self.waiter, timeout=timeout)
-
-    def pop(self):
-        "Remove this entry from the registry if it still points to this waiter."
-        return self.registry.pop(self.key, waiter=self.waiter)
+    def wait(self, timeout: float | None = None): return self.registry.wait(self.key, self.waiter, timeout=timeout)
+    def pop(self): return self.registry.pop(self.key, waiter=self.waiter)

@@ -82,12 +82,9 @@ class CancelScope:
 
     @property
     def cancelled(self) -> bool:
-        "Return `True` once `cancel` has been called or the deadline expired."
         with self._lock: return self.cancel_called
-
     @property
     def active(self) -> bool:
-        "Return `True` while at least one task is currently inside this scope."
         with self._lock: return bool(self._entries)
 
     def _add_cancel_callback(self, cb):
@@ -97,13 +94,8 @@ class CancelScope:
                 return
         cb()
 
-    def cancel(
-        self,
-        reason: str | None = None, # Optional reason stored on `self.reason`
-        *,
-        wake: bool = False,        # Schedule cancellation via `call_soon_threadsafe` even from the same loop
-    ) -> bool: # `True` for the first call that transitions the scope to cancelled
-        "Cancel all tasks currently inside this scope from any thread."
+    def cancel(self, reason: str | None = None, *, wake: bool = False) -> bool:
+        "Cancel all tasks currently inside this scope from any thread; returns `True` on the first cancel (`wake=True` uses `call_soon_threadsafe` even on the same loop)."
         with self._lock:
             if self.cancel_called: return False
             self.cancel_called = True
@@ -183,18 +175,10 @@ class CancelScope:
         return False
 
 
-def move_on_after(
-    delay: float, # Timeout in seconds
-) -> CancelScope: # Scope that cancels silently on expiry (`scope.timed_out == True`)
-    "Return a `CancelScope` that cancels silently after `delay` seconds."
-    return CancelScope(delay=delay)
+def move_on_after(delay: float) -> CancelScope: return CancelScope(delay=delay)
 
 
-def fail_after(
-    delay: float, # Timeout in seconds
-) -> CancelScope: # Scope that raises `TimeoutError` on expiry
-    "Return a `CancelScope` that raises `TimeoutError` after `delay` seconds."
-    return CancelScope(delay=delay, raise_timeout=True)
+def fail_after(delay: float) -> CancelScope: return CancelScope(delay=delay, raise_timeout=True)
 
 
 class ScopeGroup:
@@ -217,39 +201,23 @@ class ScopeGroup:
             with s: yield s
         finally: self._scopes = tuple(x for x in self._scopes if x is not s)
 
-    def cancel(
-        self,
-        reason: str | None = None, # Optional cancellation reason
-        *,
-        wake: bool = False,        # Schedule cancellation via `call_soon_threadsafe` even on the same loop
-        latch: bool = False,       # Also cancel scopes entered later until `clear` is called
-    ) -> bool: # `True` if any registered scope was active/cancelled
+    def cancel(self, reason: str | None = None, *, wake: bool = False, latch: bool = False) -> bool:
         "Cancel all registered scopes; with `latch=True`, also cancel scopes entered later until `clear`."
         if latch: self.cancelling = True
         ok = False
         for s in self._scopes: ok = (s.cancelled or s.cancel(reason, wake=wake)) or ok
         return ok
 
-    def clear(self) -> None:
-        "Reset the `latch` flag so newly entered scopes are not cancelled on entry."
-        self.cancelling = False
+    def clear(self) -> None: self.cancelling = False
 
     @property
-    def active(self) -> bool:
-        "Return `True` while at least one scope is currently registered."
-        return bool(self._scopes)
+    def active(self) -> bool: return bool(self._scopes)
 
 
-"""## Checkpoints
-
-Plain `asyncio` awaits only observe edge-triggered cancellations. Use `sleep`, `checkpoint`, or `checkpoint_if_cancelled` so loops honor cancelled `CancelScope` regions immediately.
-"""
+"""## Checkpoints"""
 
 
-async def sleep(
-    delay: float, # Duration in seconds
-    result=None,  # Optional value returned when the sleep completes
-): # `result`
+async def sleep(delay: float, result=None):
     "`asyncio.sleep` with `CancelScope` checkpoints before and after awaiting."
     checkpoint_if_cancelled()
     res = await asyncio.sleep(delay, result)
@@ -276,10 +244,7 @@ def current_cancel_scope() -> CancelScope | None:
     return None
 
 
-"""## Task groups
-
-`TaskGroup` wraps `asyncio.TaskGroup` with a thread-cancellable `CancelScope`, `start_soon`, and readiness handshakes through `await tg.start(...)` and `task_status.started(value)`.
-"""
+"""## Task groups"""
 
 
 class TaskGroup:
@@ -323,43 +288,23 @@ class TaskGroup:
             else: self._loop.call_soon_threadsafe(_create_cancel_task)
         except RuntimeError: pass
 
-    def start_soon(
-        self,
-        fn,                     # Sync or async callable to run in a child task
-        *args,                  # Positional arguments forwarded to `fn`
-        name: str | None = None,# Optional `asyncio.Task` name
-        **kwargs,               # Keyword arguments forwarded to `fn`
-    ) -> asyncio.Task: # Created child task
+    def start_soon(self, fn, *args, name: str | None = None, **kwargs) -> asyncio.Task:
         "Spawn `fn(*args, **kwargs)` as a child task inside this group."
         if self._tg is None: raise RuntimeError("TaskGroup is not active")
         return self.create_task(self._call(fn, *args, **kwargs), name=name)
 
-    async def start(
-        self,
-        fn,                     # Callable accepting keyword `task_status: TaskStatus`
-        *args,                  # Positional arguments forwarded to `fn`
-        name: str | None = None,# Optional `asyncio.Task` name
-        **kwargs,               # Keyword arguments forwarded to `fn`
-    ): # Value passed to `task_status.started(value)`
+    async def start(self, fn, *args, name: str | None = None, **kwargs):
         "Spawn `fn` with a `task_status` keyword argument and await its `task_status.started(value)` signal."
         if self._loop is None: raise RuntimeError("TaskGroup is not active")
         task_status = TaskStatus(self._loop.create_future())
         self.create_task(self._call_started(fn, args, kwargs, task_status), name=name)
         return await task_status._fut
 
-    def cancel(
-        self,
-        reason: str | None = None, # Optional cancellation reason
-    ) -> bool: # `True` for the first cancel call
+    def cancel(self, reason: str | None = None) -> bool:
         "Cancel this group's `cancel_scope` and all child tasks from any thread."
         return self.cancel_scope.cancel(reason=reason)
 
-    def create_task(
-        self,
-        coro,                   # Coroutine to wrap in `self.cancel_scope`
-        *,
-        name: str | None = None,# Optional `asyncio.Task` name
-    ) -> asyncio.Task: # Created child task
+    def create_task(self, coro, *, name: str | None = None) -> asyncio.Task:
         "Create a child task running `coro` inside `self.cancel_scope`."
         if self._tg is None: raise RuntimeError("TaskGroup is not active")
         return self._tg.create_task(self._run(coro), name=name)
@@ -386,17 +331,11 @@ class TaskGroup:
 class TaskStatus:
     "Readiness handle passed as `task_status=` to `TaskGroup.start` children."
 
-    def __init__(
-        self,
-        fut: asyncio.Future, # Future resolved when `started` is called
-    ):
+    def __init__(self, fut: asyncio.Future):
         self._fut = fut
         self.started_called = False
 
-    def started(
-        self,
-        value=None, # Value returned to the caller awaiting `TaskGroup.start`
-    ) -> None:
+    def started(self, value=None) -> None:
         "Signal that initialization succeeded and return `value` to `TaskGroup.start`."
         if self._fut.done(): raise RuntimeError("task_status.started() called twice")
         self.started_called = True
