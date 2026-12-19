@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "microio"
-dynamic = ["version"]
 description = "Tiny asyncio-first runtime helpers for service threads, loop ownership, channels, and request waiters"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,6 +16,7 @@ classifiers = [
 ]
 
 dependencies = []
+version = "0.1.5"
 
 [project.optional-dependencies]
 dev = [
@@ -32,8 +32,5 @@ Documentation = "https://AnswerDotAI.github.io/microio/"
 
 [project.entry-points.fastship]
 microio = "microio._modidx:d"
-[tool.setuptools.dynamic]
-version = { attr = "microio.__version__" }
-
 [tool.setuptools.packages.find]
 include = ["microio"]

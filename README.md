@@ -180,6 +180,6 @@ pip install -e .[dev]
 pytest -q
 ```
 
-The version is defined in `microio/__init__.py` as `__version__`.
+`project.version` in `pyproject.toml` sets the package version.
 
 [anyio-why]: https://anyio.readthedocs.io/en/stable/why.html
