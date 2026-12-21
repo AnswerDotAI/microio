@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.5
+
+### Bug Fixes
+
+- Keep cancellation inside its scope ([#5](https://github.com/AnswerDotAI/microio/pull/5)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.4
 
 ### New Features
