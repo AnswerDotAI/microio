@@ -180,6 +180,8 @@ def test_cross_thread_cancellation_and_recovery():
             assert sorted(stopped) == ["a", "b"] and not scopes.active
             with scopes.scope() as late: assert late.cancelled  # exit before delivering the pending cancellation
             await checkpoint()  # cancellation must not escape into subsequent work
+            with CancelScope() as deferred: deferred.cancel(wake=True)
+            await checkpoint()
             scopes.clear()
             with scopes.scope() as fresh:
                 await checkpoint()
