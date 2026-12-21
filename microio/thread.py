@@ -27,7 +27,7 @@ import asyncio, concurrent.futures, logging, threading, time
 from collections.abc import Awaitable, Callable
 
 from .scope import CloseScope
-from .task import create_task_group, sleep
+from .task import _on_loop, create_task_group, sleep
 
 __all__ = ["ServiceThread", "LoopServiceThread", "ServiceGroup"]
 
@@ -182,17 +182,8 @@ class LoopServiceThread(ServiceThread):
     def stop(self, reason: str | None = "stop") -> bool:
         "Close `self.scope` and cancel the loop's task group from any thread."
         first = super().stop(reason=reason)
-        if self.task_group is not None:
-            self.task_group.cancel(reason)
-            return first
-        loop, task = self.loop, self._runner_task
-        if loop is not None and task is not None and not task.done():
-            try:
-                try: running = asyncio.get_running_loop()
-                except RuntimeError: running = None
-                if running is loop and asyncio.current_task() is task: loop.call_soon(task.cancel)
-                else: loop.call_soon_threadsafe(task.cancel)
-            except RuntimeError: pass
+        if tg := self.task_group: tg.cancel(reason)
+        elif task := self._runner_task: _on_loop(task, task.cancel, wake=True)
         return first
 
 
