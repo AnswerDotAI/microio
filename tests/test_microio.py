@@ -131,7 +131,7 @@ def test_actor_priority_release_and_teardown():
         actor = ActorCore(handle, mailbox=mailbox, concurrent=True)
         actor.submit((0, "first"))
         async with create_task_group() as tasks:
-            tasks.start_soon(actor.run)
+            worker = tasks.start_soon(actor.run)
             await first.wait()
             mailbox.floor = 0
             for item in [(0, "parked"), (1, "last"), (2, "overlap"), (2, "peer")]: actor.submit(item)
@@ -148,8 +148,13 @@ def test_actor_priority_release_and_teardown():
             actor.submit((0, "stranded"))
             await checkpoint()
             assert actor.drain_nowait() == [(0, "stranded")]
+            first.clear()
+            proceed.clear()
+            actor.submit((1, "first"))
+            await first.wait()
+            worker.cancel()
             assert actor.close()
-        assert actor.submit((1, "late")) is None
+        assert worker.cancelled() and actor.submit((1, "late")) is None
     asyncio.run(asyncio.wait_for(story(), timeout=3))
 
 
