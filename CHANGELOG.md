@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.6
+
+### Bug Fixes
+
+- Let concurrent actors cancel cleanly before a handler calls release ([#6](https://github.com/AnswerDotAI/microio/pull/6)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.5
 
 ### Bug Fixes
