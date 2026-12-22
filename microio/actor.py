@@ -19,7 +19,7 @@ assert seen == ["a", "b"]
 
 from __future__ import annotations
 
-import heapq, inspect
+import asyncio, heapq, inspect
 from typing import Literal
 
 from .channel import create_channel
@@ -171,16 +171,11 @@ class ActorCore:
             async for item in self.mailbox: await self.handle(item)
             return
         async with create_task_group() as tg:
-            async for item in self.mailbox: await tg.start(self._handle_release, item)
-
-    async def _handle_release(self, item, *, task_status):
-        "Run `handler(item, release)`; the next item is processed once `release()` is called or the handler returns."
-        def release():
-            if not task_status.started_called: task_status.started()
-        try:
-            res = self.handler(item, release)
-            if inspect.isawaitable(res): await res
-        finally: release()
+            async for item in self.mailbox:
+                released = asyncio.Event()
+                task = tg.start_soon(self.handler, item, released.set)
+                task.add_done_callback(lambda _, event=released: event.set())
+                await released.wait()
 
     async def handle(self, item) -> None:
         "Invoke `handler(item)`, awaiting the return value when awaitable."
