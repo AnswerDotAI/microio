@@ -50,6 +50,16 @@ class _ChannelState:
         self.received = 0
         self.dropped = 0
 
+    def enqueue(self, item):
+        "Schedule under the state lock so close cannot overtake a send."
+        if self.q is None: self.pending.append(item)
+        else: self.loop.call_soon_threadsafe(self.q.put_nowait, item)
+
+    def requeue_terminal(self, item):
+        if item is not _closed and not isinstance(item, BaseException): return
+        self.q.put_nowait(item)
+        return EndOfStream if item is _closed else item
+
     def stats(self) -> ChannelStats:
         with self.lock:
             queued = self.q.qsize() if self.q is not None else len(self.pending)
@@ -75,18 +85,13 @@ class ObjectSendChannel:
                 st.dropped += 1
                 if st.late_send == "drop": return None
                 raise ClosedResourceError("send on closed channel")
-            st.sent += 1
-            loop, q = st.loop, st.q
-            if loop is None or q is None:
-                st.pending.append(item)
-                return st.sent
-        try: loop.call_soon_threadsafe(q.put_nowait, item)
-        except RuntimeError:
-            with st.lock:
+            try: st.enqueue(item)
+            except RuntimeError:
                 st.dropped += 1
                 if st.late_send == "drop": return None
-            raise BrokenResourceError("receiver loop is closed")
-        return st.sent
+                raise BrokenResourceError("receiver loop is closed")
+            st.sent += 1
+            return st.sent
 
     def close(self) -> bool:
         "Close the channel once and wake the receiver with `EndOfStream`."
@@ -101,12 +106,8 @@ class ObjectSendChannel:
         with st.lock:
             if st.closed: return False
             st.closed = True
-            loop, q = st.loop, st.q
-            if loop is None or q is None:
-                st.pending.append(item)
-                return True
-        try: loop.call_soon_threadsafe(q.put_nowait, item)
-        except RuntimeError: pass
+            try: st.enqueue(item)
+            except RuntimeError: pass
         return True
 
     @property
@@ -136,13 +137,8 @@ class ObjectReceiveChannel:
         if st.q is None: self.bind()
         checkpoint_if_cancelled()
         item = await st.q.get()
-        checkpoint_if_cancelled()
-        if item is _closed:
-            st.q.put_nowait(_closed)
-            raise EndOfStream
-        if isinstance(item, BaseException):
-            st.q.put_nowait(item)
-            raise item
+        exc = st.requeue_terminal(item)
+        if exc is not None: raise exc
         with st.lock: st.received += 1
         return item
 
@@ -153,13 +149,8 @@ class ObjectReceiveChannel:
         out = []
         while max_items is None or len(out) < max_items:
             try: item = st.q.get_nowait()
-            except asyncio.QueueEmpty: return out
-            if item is _closed:
-                st.q.put_nowait(_closed)
-                return out
-            if isinstance(item, BaseException):
-                st.q.put_nowait(item)
-                return out
+            except asyncio.QueueEmpty: break
+            if st.requeue_terminal(item) is not None: break
             out.append(item)
         return out
 
