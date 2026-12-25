@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.8
+
+### Bug Fixes
+
+- Report startup failures even when they wake a waiting client ([#8](https://github.com/AnswerDotAI/microio/pull/8)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.7
 
 ### Bug Fixes
