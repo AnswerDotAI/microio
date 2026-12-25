@@ -63,11 +63,8 @@ class ServiceThread(threading.Thread):
 
     def wait_started(self, timeout: float | None = None) -> None:
         "Block until the service marks itself ready, raising `RuntimeError` chained to any startup failure or `TimeoutError`."
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while True:
-            if self.failed.is_set(): raise RuntimeError(f"{self.name} failed") from self.exc
-            if self.ready.wait(timeout=0.01): return
-            if deadline is not None and time.monotonic() >= deadline: raise TimeoutError(f"{self.name} did not become ready")
+        if not self.ready.wait(timeout): raise TimeoutError(f"{self.name} did not become ready")
+        if self.failed.is_set(): raise RuntimeError(f"{self.name} failed") from self.exc
 
     def fail(self, exc: BaseException) -> None:
         "Record a failure exception, fail `self.scope`, and wake `wait_started`."
