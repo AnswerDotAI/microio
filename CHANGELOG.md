@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.9
+
+### Bug Fixes
+
+- Deliver exceptions sent through object channels as data ([#9](https://github.com/AnswerDotAI/microio/pull/9)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.8
 
 ### Bug Fixes
