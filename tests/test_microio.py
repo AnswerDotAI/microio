@@ -79,7 +79,8 @@ def test_service_requests_failure_and_shutdown():
 def test_cross_thread_channel_lifecycle(failure):
     send, recv = create_channel()
     send.send_nowait("before-bind")
-    send.send_nowait("drained")
+    recovered = ValueError("non-fatal")
+    send.send_nowait(recovered)
     receiving = threading.Event()
     def producer():
         assert receiving.wait(2)
@@ -90,7 +91,7 @@ def test_cross_thread_channel_lifecycle(failure):
     async def consume():
         recv.bind()
         assert recv.drain_nowait(max_items=1) == ["before-bind"]
-        assert await recv.receive() == "drained"
+        assert await recv.receive() is recovered
         receiving.set()
         assert await recv.receive() == "from-thread"
         with pytest.raises(ValueError if failure else EndOfStream): await recv.receive()

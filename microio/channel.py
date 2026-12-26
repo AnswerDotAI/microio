@@ -16,15 +16,16 @@ t.join()
 assert got == [0, 1, 2]
 ```
 
-With `late_send="raise"` (default), sending after `close` raises `ClosedResourceError` and sending after the receiver loop closes raises `BrokenResourceError`; `late_send="drop"` counts and discards late sends. Invalid `late_send` values raise `ValueError`. Closing the channel causes `receive` to raise `EndOfStream` (ending `async for`), and `fail(exc)` delivers `exc` to the receiver.
+Both endpoints expose `closed` and `stats()`. The first `close()` or `fail(exc)` returns `True` and wakes the receiver. After buffered items, `receive()` raises `EndOfStream` for a close or `exc` for a failure. Sending an exception with `send_nowait` delivers it as data.
+
+With `late_send="raise"` (default), sending after `close` raises `ClosedResourceError` and sending after the receiver loop closes raises `BrokenResourceError`. With `late_send="drop"`, the channel counts and discards late sends. Invalid `late_send` values raise `ValueError`.
 """
 # - order: 3
 # - title: Object channels
 
 from __future__ import annotations
 
-import asyncio, logging, threading
-from collections import deque
+import asyncio, threading
 from dataclasses import dataclass
 from typing import Literal
 
@@ -33,7 +34,6 @@ from .task import checkpoint_if_cancelled
 
 __all__ = ["create_channel", "ObjectSendChannel", "ObjectReceiveChannel", "ChannelStats"]
 
-log = logging.getLogger("microio")
 _closed = object()
 
 
@@ -43,9 +43,9 @@ class _ChannelState:
         self.late_send = late_send
         self.loop = None
         self.q = None
-        self.pending = deque()
+        self.pending = []
         self.lock = threading.Lock()
-        self.closed = False
+        self.terminal = None
         self.sent = 0
         self.received = 0
         self.dropped = 0
@@ -56,14 +56,14 @@ class _ChannelState:
         else: self.loop.call_soon_threadsafe(self.q.put_nowait, item)
 
     def requeue_terminal(self, item):
-        if item is not _closed and not isinstance(item, BaseException): return
+        if item is not _closed: return
         self.q.put_nowait(item)
-        return EndOfStream if item is _closed else item
+        return self.terminal
 
     def stats(self) -> ChannelStats:
         with self.lock:
             queued = self.q.qsize() if self.q is not None else len(self.pending)
-            return ChannelStats(self.sent, self.received, self.dropped, queued, self.closed)
+            return ChannelStats(self.sent, self.received, self.dropped, queued, self.terminal is not None)
 
 
 def create_channel(*, late_send: Literal["raise", "drop"] = "raise") -> tuple[ObjectSendChannel, ObjectReceiveChannel]:
@@ -72,16 +72,39 @@ def create_channel(*, late_send: Literal["raise", "drop"] = "raise") -> tuple[Ob
     return ObjectSendChannel(state), ObjectReceiveChannel(state)
 
 
-class ObjectSendChannel:
-    "Thread-safe sender endpoint paired with an `ObjectReceiveChannel`."
-
+class _ChannelEnd:
     def __init__(self, state: _ChannelState): self._state = state
+
+    def close(self) -> bool:
+        "Close the channel once and wake the receiver with `EndOfStream`."
+        return self._close(EndOfStream)
+
+    def fail(self, exc: BaseException) -> bool:
+        "Close the channel with a failure exception and wake the receiver. Return `True` if this call closed it."
+        return self._close(exc)
+
+    def _close(self, exc):
+        st = self._state
+        with st.lock:
+            if self.closed: return False
+            st.terminal = exc
+            try: st.enqueue(_closed)
+            except RuntimeError: pass
+        return True
+
+    @property
+    def closed(self) -> bool: return self._state.terminal is not None
+    def stats(self) -> ChannelStats: return self._state.stats()
+
+
+class ObjectSendChannel(_ChannelEnd):
+    "Thread-safe sender endpoint paired with an `ObjectReceiveChannel`."
 
     def send_nowait(self, item) -> int | None:
         "Queue `item` from any thread without blocking, returning cumulative sent count (or `None` if dropped under `late_send='drop'`)."
         st = self._state
         with st.lock:
-            if st.closed:
+            if self.closed:
                 st.dropped += 1
                 if st.late_send == "drop": return None
                 raise ClosedResourceError("send on closed channel")
@@ -93,32 +116,9 @@ class ObjectSendChannel:
             st.sent += 1
             return st.sent
 
-    def close(self) -> bool:
-        "Close the channel once and wake the receiver with `EndOfStream`."
-        return self._close(_closed)
 
-    def fail(self, exc: BaseException) -> bool:
-        "Close the channel with a failure exception and wake the receiver. Return `True` if this call closed it."
-        return self._close(exc)
-
-    def _close(self, item):
-        st = self._state
-        with st.lock:
-            if st.closed: return False
-            st.closed = True
-            try: st.enqueue(item)
-            except RuntimeError: pass
-        return True
-
-    @property
-    def closed(self) -> bool: return self._state.closed
-    def stats(self) -> ChannelStats: return self._state.stats()
-
-
-class ObjectReceiveChannel:
+class ObjectReceiveChannel(_ChannelEnd):
     "Async single-consumer receiver endpoint for objects sent from other threads or tasks."
-
-    def __init__(self, state: _ChannelState): self._state = state
 
     def bind(self, loop: asyncio.AbstractEventLoop | None = None) -> None:
         "Attach the channel to `loop` (default current running loop) and flush any pre-bind pending items."
@@ -154,23 +154,11 @@ class ObjectReceiveChannel:
             out.append(item)
         return out
 
-    def close(self) -> bool:
-        "Close the channel from the receiver side."
-        return ObjectSendChannel(self._state).close()
-
-    def fail(self, exc: BaseException) -> bool:
-        "Fail the channel from the receiver side. Return `True` if this call closed it."
-        return ObjectSendChannel(self._state).fail(exc)
-
     def __aiter__(self): return self
 
     async def __anext__(self):
         try: return await self.receive()
         except EndOfStream: raise StopAsyncIteration
-
-    @property
-    def closed(self) -> bool: return self._state.closed
-    def stats(self) -> ChannelStats: return self._state.stats()
 
 
 @dataclass

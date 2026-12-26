@@ -63,7 +63,11 @@ class Mailbox:
         "Drain currently queued items without awaiting."
         return self.receive.drain_nowait(max_items=max_items)
 
-    def __aiter__(self): return self.receive.__aiter__()
+    def __aiter__(self): return self
+
+    async def __anext__(self):
+        try: return await self.get()
+        except EndOfStream: raise StopAsyncIteration from None
 
 
 class PriorityMailbox(Mailbox):
@@ -119,12 +123,6 @@ class PriorityMailbox(Mailbox):
         out = []
         while self._heap and (max_items is None or len(out) < max_items): out.append(heapq.heappop(self._heap)[2])
         return out
-
-    def __aiter__(self): return self
-
-    async def __anext__(self):
-        try: return await self.get()
-        except EndOfStream: raise StopAsyncIteration from None
 
 
 class ActorCore:
